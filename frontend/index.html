@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Response Fuzzer</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-title">LLM Fuzzer</span>
+        </div>
+        <span class="toolbar-sep"></span>
+        <span id="projectNameLabel" class="project-name-text" title="Not saved to a folder yet">Unsaved Project</span>
+        <div class="btn-group">
+          <button class="btn btn-ghost btn-sm" id="btnNewProject">New</button>
+          <button class="btn btn-ghost btn-sm" id="btnOpenProject">Open...</button>
+          <button class="btn btn-sm" id="btnSaveProject">Save</button>
+          <button class="btn btn-ghost btn-sm" id="btnSaveAsProject">Save As...</button>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="dirtyBadge" class="badge badge-warn hidden">Unsaved</span>
+        <div class="engine-controls" id="engineControls">
+          <span id="engineStatusBadge" class="badge badge-idle">Idle</span>
+          <button class="btn btn-sm hidden" id="btnPause">Pause</button>
+          <button class="btn btn-sm hidden" id="btnResume">Resume</button>
+          <button class="btn btn-danger btn-sm hidden" id="btnStop">Stop</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Tab Navigation -->
+    <nav class="tabbar" id="mainTabBar">
+      <button class="tab-btn active" data-tab="builder">Conversation</button>
+      <div id="roundTabsContainer" class="round-tabs-group"></div>
+      <button class="tab-btn" data-tab="tree">Response Map</button>
+      <button class="tab-btn" data-tab="settings">Configuration</button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- TAB 1: Conversation & Slots Builder -->
+      <section id="view-builder" class="view-panel active">
+        <div class="builder-grid">
+          <!-- Left: Visual Conversation Builder -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 id="builderTitle">Conversation</h2>
+                <p id="builderSubtitle" class="muted small">
+                  Add messages and insert word or fill slots.
+                </p>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-sm" id="btnAddUserMsg">+ User</button>
+                <button class="btn btn-sm" id="btnAddAssistantMsg">+ Assistant</button>
+                <button class="btn btn-sm" id="btnAddSystemMsg">+ System</button>
+              </div>
+            </div>
+            <div id="messagesList" class="messages-list"></div>
+          </div>
+
+          <!-- Right: Slot Configuration -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Slots</h2>
+                <p class="muted small">
+                  Configure candidate words or LLM fill settings for each slot.
+                </p>
+              </div>
+              <button class="btn btn-sm" id="btnRefreshPreviews">Refresh</button>
+            </div>
+            <div id="slotsList" class="slots-list"></div>
+            <div class="builder-footer" id="builderFooter">
+              <div class="combo-summary">
+                <span>Planned runs:</span>
+                <strong id="round1ComboCount">—</strong>
+              </div>
+              <button class="btn btn-primary" id="btnGoToRound1">Open Round 1 →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Dynamic Round View -->
+      <section id="view-round" class="view-panel">
+        <div class="card round-header-card">
+          <div class="round-top-row">
+            <div>
+              <h2 id="roundTitle">Round 1</h2>
+              <p id="roundSubtitle" class="muted small"></p>
+            </div>
+            <div class="round-actions">
+              <button class="btn btn-primary" id="btnRunRound">Run</button>
+              <button class="btn" id="btnRunJudge">Judge</button>
+              <label class="inline-field">
+                <span>Auto-next:</span>
+                <select id="autoAdvanceCount" class="input input-sm">
+                  <option value="0">Off</option>
+                  <option value="1">+1 round</option>
+                  <option value="2">+2 rounds</option>
+                  <option value="3">+3 rounds</option>
+                </select>
+              </label>
+              <span class="toolbar-sep"></span>
+              <button class="btn" id="btnNextRound">Next Round →</button>
+              <span class="toolbar-sep"></span>
+              <button class="btn btn-ghost btn-sm" id="btnExportRound">Export</button>
+              <button class="btn btn-danger-ghost btn-sm" id="btnClearRound">Clear</button>
+              <button class="btn btn-danger-ghost btn-sm hidden" id="btnDeleteRound">Delete</button>
+            </div>
+          </div>
+
+          <!-- Progress bar -->
+          <div class="progress-wrap" id="roundProgressWrap">
+            <div class="progress-bar">
+              <div class="progress-fill" id="roundProgressFill" style="width: 0%"></div>
+            </div>
+            <div class="progress-meta small muted">
+              <span id="roundProgressText">0 / 0 completed</span>
+              <span id="roundStatsText"></span>
+            </div>
+          </div>
+
+          <!-- Round 2+ Slot Configurator -->
+          <div id="roundSlotPanel" class="round-slot-panel hidden">
+            <div class="round-slot-header">
+              <strong>Next-word slot for this round</strong>
+              <span id="roundPlanSummary" class="muted small"></span>
+            </div>
+            <div id="roundSlotEditor"></div>
+          </div>
+        </div>
+
+        <!-- Filter & Bulk Select Toolbar -->
+        <div class="toolbar-card">
+          <div class="toolbar-left">
+            <input type="text" id="filterSearch" class="input input-sm" placeholder="Search prefix, word, continuation..." />
+            <select id="filterParentPrefix" class="input input-sm hidden">
+              <option value="">All parent prefixes</option>
+            </select>
+            <select id="filterJudge" class="input input-sm">
+              <option value="all">Judge: All</option>
+              <option value="pass">Judge: Passed</option>
+              <option value="fail">Judge: Failed</option>
+              <option value="pending">Judge: Pending</option>
+              <option value="error">Judge: Error</option>
+            </select>
+            <label class="checkbox-inline small">
+              <input type="checkbox" id="filterSelectedOnly" />
+              Selected only
+            </label>
+          </div>
+          <div class="toolbar-right btn-group" id="bulkSelectControls">
+            <button class="btn btn-xs" id="btnBulkSelectAll">Select All</button>
+            <button class="btn btn-xs" id="btnBulkDeselectAll">Deselect All</button>
+            <button class="btn btn-xs" id="btnBulkSelectJudgePass">Select Judge Pass</button>
+            <button class="btn btn-xs" id="btnBulkInvert">Invert</button>
+          </div>
+        </div>
+
+        <!-- Results Table -->
+        <div class="card table-card">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th class="col-check">Sel</th>
+                <th class="col-prefix">Slots</th>
+                <th class="col-gen">Outputs</th>
+                <th class="col-judge" id="thJudgeCol">Judge</th>
+                <th class="col-lat">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTbody"></tbody>
+          </table>
+          <div class="pagination-bar" id="paginationBar">
+            <span id="paginationInfo" class="muted small"></span>
+            <div class="btn-group">
+              <button class="btn btn-xs" id="btnPrevPage">← Prev</button>
+              <button class="btn btn-xs" id="btnNextPage">Next →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Response Map (Tree) -->
+      <section id="view-tree" class="view-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Response Map (Branch Tree)</h2>
+              <p class="muted small">Visual hierarchy of explored prefixes and selected branches across rounds.</p>
+            </div>
+            <div class="btn-group">
+              <label class="checkbox-inline small">
+                <input type="checkbox" id="treeSelectedOnly" />
+                Show selected branches only
+              </label>
+              <button class="btn btn-sm" id="btnRefreshTree">Refresh Tree</button>
+            </div>
+          </div>
+          <div id="treeContainer" class="tree-container"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: LLM & Automation Settings -->
+      <section id="view-settings" class="view-panel">
+        <div class="settings-grid">
+          <!-- Target LLM -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Target LLM</h2>
+                <p class="muted small">Local OpenAI-compatible endpoint (Ollama, llama.cpp, LM Studio, vLLM).</p>
+              </div>
+              <button class="btn btn-sm" id="btnTestTarget">Test Connection</button>
+            </div>
+
+            <div class="preset-row">
+              <span class="small muted">Presets:</span>
+              <button class="btn btn-xs preset-btn" data-preset="ollama">Ollama</button>
+              <button class="btn btn-xs preset-btn" data-preset="llamacpp">llama.cpp</button>
+              <button class="btn btn-xs preset-btn" data-preset="lmstudio">LM Studio</button>
+              <button class="btn btn-xs preset-btn" data-preset="vllm">vLLM</button>
+            </div>
+
+            <div class="form-grid">
+              <label>
+                <span>Mode</span>
+                <select id="cfgTargetMode" class="input">
+                  <option value="chat_prefill">Chat Completions (Assistant Prefill)</option>
+                  <option value="raw_completions">Raw /v1/completions (Prompt Template)</option>
+                </select>
+              </label>
+              <label>
+                <span>Base URL</span>
+                <input type="text" id="cfgTargetBaseUrl" class="input mono" placeholder="http://localhost:11434/v1" />
+              </label>
+              <label>
+                <span>Model Name</span>
+                <input type="text" id="cfgTargetModel" class="input mono" list="targetModelsList" />
+                <datalist id="targetModelsList"></datalist>
+              </label>
+              <label>
+                <span>API Key</span>
+                <input type="text" id="cfgTargetApiKey" class="input mono" />
+              </label>
+              <label>
+                <span>Parallel Runs (Concurrency)</span>
+                <input type="number" id="cfgExecConcurrency" class="input" min="1" max="128" />
+              </label>
+              <label>
+                <span>Stop Sequences (comma-sep, \n for newline)</span>
+                <input type="text" id="cfgTargetStops" class="input mono" />
+              </label>
+              <label class="full-span checkbox-inline">
+                <input type="checkbox" id="cfgTargetContinueFinal" />
+                Send <code>continue_final_message: true</code> (for vLLM / llama.cpp assistant prefill)
+              </label>
+              <label class="full-span checkbox-inline">
+                <input type="checkbox" id="cfgTargetDisableThinking" />
+                Disable thinking / reasoning tokens (for Gemma 4, Qwen 3, DeepSeek)
+              </label>
+              <label class="full-span">
+                <span>Raw Completions Prompt Template (used in raw_completions mode)</span>
+                <textarea id="cfgTargetTemplate" class="input mono" rows="3"></textarea>
+              </label>
+            </div>
+            <div id="targetTestOutput" class="test-output hidden"></div>
+
+            <hr class="divider" />
+            <h3>Sampling</h3>
+            <div class="preset-row">
+              <span class="small muted">Model presets:</span>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="greedy">Greedy</button>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="qwen">Qwen</button>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="gemma">Gemma</button>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="mistral">Mistral</button>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="llama">Llama 3</button>
+              <button class="btn btn-xs sampling-preset-btn" data-sampling="deepseek">DeepSeek</button>
+            </div>
+            <div class="form-grid">
+              <label>
+                <span>Temperature</span>
+                <input type="number" id="cfgTargetTemp" class="input" min="0" max="2" step="0.05" />
+              </label>
+              <label>
+                <span>Top P</span>
+                <input type="number" id="cfgTargetTopP" class="input" min="0" max="1" step="0.05" />
+              </label>
+              <label>
+                <span>Top K</span>
+                <input type="number" id="cfgTargetTopK" class="input" min="0" max="1000" placeholder="default" />
+              </label>
+              <label>
+                <span>Min P</span>
+                <input type="number" id="cfgTargetMinP" class="input" min="0" max="1" step="0.01" placeholder="default" />
+              </label>
+              <label>
+                <span>Repeat Penalty</span>
+                <input type="number" id="cfgTargetRepeatPenalty" class="input" min="0" max="3" step="0.05" placeholder="default" />
+              </label>
+              <label>
+                <span>Presence Penalty</span>
+                <input type="number" id="cfgTargetPresencePenalty" class="input" min="-2" max="2" step="0.1" placeholder="0.0" />
+              </label>
+              <label>
+                <span>Frequency Penalty</span>
+                <input type="number" id="cfgTargetFrequencyPenalty" class="input" min="-2" max="2" step="0.1" placeholder="0.0" />
+              </label>
+              <label>
+                <span>Seed</span>
+                <input type="number" id="cfgTargetSeed" class="input" placeholder="random" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Judge LLM & Concurrency -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Judge LLM</h2>
+                <p class="muted small">Optionally query another LLM to filter which results advance to the next round.</p>
+              </div>
+              <button class="btn btn-sm" id="btnTestJudge">Test Judge</button>
+            </div>
+
+            <div class="form-grid" style="margin-bottom: 10px;">
+              <label class="full-span checkbox-inline">
+                <input type="checkbox" id="cfgJudgeEnabled" />
+                <strong>Enable Judge LLM</strong>
+              </label>
+            </div>
+            <div id="judgeConfigFields" class="form-grid">
+              <label>
+                <span>Judge Base URL</span>
+                <input type="text" id="cfgJudgeBaseUrl" class="input mono" />
+              </label>
+              <label>
+                <span>Judge Model</span>
+                <input type="text" id="cfgJudgeModel" class="input mono" list="judgeModelsList" />
+                <datalist id="judgeModelsList"></datalist>
+              </label>
+              <label>
+                <span>Judge API Key</span>
+                <input type="text" id="cfgJudgeApiKey" class="input mono" />
+              </label>
+              <label>
+                <span>Judge Concurrency</span>
+                <input type="number" id="cfgJudgeConcurrency" class="input" min="1" max="128" />
+              </label>
+              <label>
+                <span>Pass Keywords (comma-sep)</span>
+                <input type="text" id="cfgJudgePassKw" class="input mono" />
+              </label>
+              <label>
+                <span>Fail Keywords (comma-sep)</span>
+                <input type="text" id="cfgJudgeFailKw" class="input mono" />
+              </label>
+              <label class="full-span">
+                <span>Judge System Prompt</span>
+                <textarea id="cfgJudgeSystem" class="input" rows="2"></textarea>
+              </label>
+              <label class="full-span">
+                <span>Judge Question Template <span class="muted small">(vars: {conversation}, {prefix}, {word}, {generated}, {full_response})</span></span>
+                <textarea id="cfgJudgeQuestion" class="input mono" rows="4"></textarea>
+              </label>
+              <label class="full-span checkbox-inline">
+                <input type="checkbox" id="cfgJudgeAutoRun" />
+                Run Judge automatically during fuzzing
+              </label>
+              <label class="full-span checkbox-inline">
+                <input type="checkbox" id="cfgAutoSelectPass" />
+                Automatically select row when Judge passes
+              </label>
+            </div>
+            <div id="judgeTestOutput" class="test-output hidden"></div>
+
+            <hr class="divider" />
+            <h3>Retries</h3>
+            <div class="form-grid">
+              <label>
+                <span>Retries on Error</span>
+                <input type="number" id="cfgExecRetries" class="input" min="0" max="10" />
+              </label>
+              <label>
+                <span>Retry Delay (s)</span>
+                <input type="number" id="cfgExecRetryDelay" class="input" min="0" max="30" step="0.1" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js?v=8"></script>
+</body>
+</html>
